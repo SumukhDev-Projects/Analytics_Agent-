@@ -1,0 +1,73 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: aa_meta_db
+    environment:
+      POSTGRES_USER: aa
+      POSTGRES_PASSWORD: aa_secret
+      POSTGRES_DB: analytics_agent
+    volumes:
+      - aa_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aa -d analytics_agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Sample business database — pre-seeded with realistic SaaS metrics data
+  sample_db:
+    image: postgres:15-alpine
+    container_name: aa_sample_db
+    environment:
+      POSTGRES_USER: saas
+      POSTGRES_PASSWORD: saas_secret
+      POSTGRES_DB: saas_metrics
+    volumes:
+      - aa_sample_data:/var/lib/postgresql/data
+      - ./sample_data/seed.sql:/docker-entrypoint-initdb.d/seed.sql
+    ports:
+      - "5436:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saas -d saas_metrics"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aa_backend
+    environment:
+      DATABASE_URL: postgresql://aa:aa_secret@db:5432/analytics_agent
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: aa_frontend
+    environment:
+      VITE_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/src:/app/src
+
+volumes:
+  aa_postgres_data:
+  aa_sample_data:
